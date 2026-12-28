@@ -82,7 +82,7 @@ La ventana muestra que está esperando:
   </picture>
 </p>
 
-Con los tiempos de la imagen anterior, Vuelta se activa después de 5 minutos sin actividad y desde ahí da una vuelta cada 3. Cuando vuelves a tocar el mouse o el teclado, se pausa.
+Con los tiempos de la imagen anterior, Vuelta se activa después de 5 minutos sin actividad, da una vuelta en ese momento y luego una cada 3. Cuando vuelves a tocar el mouse o el teclado, se pausa.
 
 Si la activas tú, con el interruptor o con el atajo, sigue activa aunque estés usando el equipo, hasta que la pauses.
 

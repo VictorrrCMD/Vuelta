@@ -76,6 +76,7 @@ static float Ef(float v) { return v * ppp / 96.0f; }
 static COLORREF cr(DWORD c) { return RGB(c >> 16 & 255, c >> 8 & 255, c & 255); }
 static DWORD periodo(void) { return tiempo[0] * 1000u; }
 static void ponerActivo(BOOL si);
+static void empezarVuelta(void);
 
 /* ---------- Registro ---------- */
 
@@ -533,6 +534,7 @@ static void mirarAusencia(void)
             ponerActivo(TRUE);
             ausente = marcada = TRUE;
             marca = u;
+            empezarVuelta(); /* la primera, sin esperar otro periodo */
         }
     } else if (paso < 0) {
         /* Las vueltas propias también cuentan como actividad: tras cada una se toma una marca nueva. */
