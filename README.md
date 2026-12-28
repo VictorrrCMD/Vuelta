@@ -27,16 +27,32 @@ Vuelta queda en la bandeja, junto al reloj, y arranca con Windows. Si no ves el 
 
 | Acción | Resultado |
 | --- | --- |
-| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>G</kbd> | Activa o pausa, desde cualquier programa |
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>H</kbd> | Da una vuelta en ese instante, aunque esté en pausa |
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>G</kbd> | Activa o pausa |
 | Doble clic en el icono | Activa o pausa |
 | Clic en el icono | Abre o cierra la ventana |
 | Clic derecho en el icono | Menú, con la opción de salir |
 
-Vuelta no se cruza con lo que estés haciendo. Si usas el mouse o el teclado cuando toca el círculo, espera a que pares 2 segundos. Si mueves el mouse a la mitad, te devuelve el control.
+Los dos atajos funcionan desde cualquier programa. Si otro ya los tiene tomados, la ventana lo indica.
+
+Vuelta se activa cada vez que se abre, y da la primera vuelta cuando pasa el tiempo configurado. Si la pausas, la pausa dura hasta que la actives o la vuelvas a abrir.
+
+La vuelta automática no se cruza con lo que estés haciendo. Si usas el mouse o el teclado cuando toca, espera a que pares 2 segundos. Si mueves el mouse a la mitad, te devuelve el control.
+
+## Ajustes
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/ajustes-oscuro.png">
+    <img src="docs/ajustes-claro.png" width="368" alt="Ventana de ajustes: tiempo entre vueltas, en minutos, y tres tamaños de vuelta: pequeña, mediana y grande.">
+  </picture>
+</p>
+
+Se abren con el engranaje de la ventana. El tiempo va de 1 a 120 minutos y viene en 3. La vuelta pequeña, que es la que viene elegida, mide 28 píxeles de ancho; la mediana, 80, y la grande, 180. En pantallas con la escala aumentada crecen en la misma proporción.
 
 ## Cuánto ocupa
 
-Es un `.exe` de unos 170 KB escrito en C con la API de Windows, sin dependencias. Con la ventana cerrada usa unos 2 MB de memoria privada, y en una medición de 50 segundos en reposo no llegó a gastar tiempo de CPU.
+Es un `.exe` de unos 180 KB escrito en C con la API de Windows, sin dependencias. Con la ventana cerrada usa unos 2 MB de memoria privada, y en una medición de 50 segundos en reposo no llegó a gastar tiempo de CPU.
 
 ## Desinstalar
 
@@ -61,13 +77,13 @@ Genera `Vuelta.exe` en la raíz. Para crear también el instalador, con [Inno Se
 ISCC.exe instalador\vuelta.iss
 ```
 
-Los ajustes están al principio de `src/vuelta.c`:
+Lo que no está en la ventana de ajustes se cambia al principio de `src/vuelta.c`:
 
 | Constante | Qué cambia |
 | --- | --- |
-| `PERIODO_MS` | Tiempo entre vueltas |
-| `RADIO` | Radio del círculo, en píxeles a escala 100 % |
+| `TAMANOS` | Radio y duración de cada tamaño |
 | `PAUSA_MS` | Tiempo sin actividad antes de mover el cursor |
-| `ATAJO_MODS`, `ATAJO_TECLA`, `ATAJO_TEXTO` | Combinación de teclas |
+| `ATAJO_MODS`, `ATAJO_TECLA`, `ATAJO_TEXTO` | Atajo de activar y pausar |
+| `ATAJO2_TECLA`, `ATAJO2_TEXTO` | Atajo de dar una vuelta |
 
 </details>
