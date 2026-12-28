@@ -1,0 +1,5 @@
+obj/
+*.exe
+
+# Lo genera compilar.cmd
+src/vuelta.ico
