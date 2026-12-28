@@ -659,6 +659,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
             moverPerillas(TRUE);
             break;
         case ID_AHORA:  SetTimer(h, T_MANUAL, 300, NULL); break;
+        case ID_SALIR:  DestroyWindow(h); break; /* también lo envía el instalador al actualizar */
         case IDOK:      if (GetParent(GetFocus()) == h) SendMessageW(GetFocus(), BM_CLICK, 0, 0); break;
         case IDCANCEL:  ocultar(); break;
         }

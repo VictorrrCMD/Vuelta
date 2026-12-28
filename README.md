@@ -1,23 +1,53 @@
-# Vuelta
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/portada-oscuro.gif">
+    <img src="docs/portada-claro.gif" width="100%" alt="Vuelta. Mueve el cursor en un círculo cada 3 minutos y lo deja donde estaba. A la derecha, la ventana de la app con la cuenta regresiva.">
+  </picture>
+</p>
 
-Utilidad de bandeja para Windows 11 que mueve el cursor en un círculo pequeño cada 3 minutos y lo deja en el mismo píxel donde estaba.
+<p align="center">
+  <a href="https://github.com/VictorrrCMD/Vuelta/releases/latest/download/Vuelta-Instalador.exe"><img src="docs/descargar.png" width="252" height="48" alt="Descargar para Windows"></a>
+</p>
 
-Está escrita en C con la API de Windows. Es un solo `.exe` de unos 170 KB, sin instalador ni dependencias.
+<p align="center">
+  Para Windows 10 y 11 de 64 bits, probada en Windows 11. No pide permisos de administrador.<br>
+  ¿Prefieres no instalar nada? Usa la <a href="https://github.com/VictorrrCMD/Vuelta/releases/latest/download/Vuelta-portable.exe">versión portable</a>.
+</p>
 
-## Uso
+## Instalar
+
+1. Descarga `Vuelta-Instalador.exe` y ábrelo.
+2. Pulsa **Instalar** y después **Finalizar**.
+
+El instalador no está firmado, así que Windows puede mostrar el aviso "Windows protegió su PC". Para seguir, pulsa **Más información** y luego **Ejecutar de todas formas**.
+
+Vuelta queda en la bandeja, junto al reloj, y arranca con Windows. Si no ves el icono, está en la flecha **^**: arrástralo a la barra para tenerlo a mano.
+
+## Usar
 
 | Acción | Resultado |
 | --- | --- |
-| `Ctrl + Alt + G` | Activa o pausa |
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>G</kbd> | Activa o pausa, desde cualquier programa |
 | Doble clic en el icono | Activa o pausa |
 | Clic en el icono | Abre o cierra la ventana |
 | Clic derecho en el icono | Menú, con la opción de salir |
 
-La primera vez que se abre queda registrada para arrancar con Windows. Se puede quitar desde la ventana, con el interruptor **Abrir con Windows**.
+Vuelta no se cruza con lo que estés haciendo. Si usas el mouse o el teclado cuando toca el círculo, espera a que pares 2 segundos. Si mueves el mouse a la mitad, te devuelve el control.
 
-Si estás usando el mouse o el teclado cuando toca la vuelta, espera a que pares 2 segundos. Si mueves el mouse a mitad del círculo, te devuelve el control.
+## Cuánto ocupa
 
-## Compilar
+Es un `.exe` de unos 170 KB escrito en C con la API de Windows, sin dependencias. Con la ventana cerrada usa unos 2 MB de memoria privada, y en una medición de 50 segundos en reposo no llegó a gastar tiempo de CPU.
+
+## Desinstalar
+
+En **Configuración > Aplicaciones > Aplicaciones instaladas**, busca Vuelta y pulsa **Desinstalar**. Se borran también sus ajustes y el arranque con Windows.
+
+Si usas la versión portable, apaga **Abrir con Windows** en la ventana, sal desde el menú del icono y borra el archivo.
+
+<details>
+<summary><b>Compilar desde el código</b></summary>
+
+<br>
 
 Hace falta Visual Studio, o sus Build Tools, con las herramientas de C++.
 
@@ -25,17 +55,19 @@ Hace falta Visual Studio, o sus Build Tools, con las herramientas de C++.
 compilar.cmd
 ```
 
-Genera `Vuelta.exe` en la raíz del proyecto.
+Genera `Vuelta.exe` en la raíz. Para crear también el instalador, con [Inno Setup](https://jrsoftware.org/isinfo.php) 7:
 
-## Ajustes
+```
+ISCC.exe instalador\vuelta.iss
+```
 
-Están al principio de `src/vuelta.c`:
+Los ajustes están al principio de `src/vuelta.c`:
 
-- `PERIODO_MS`: tiempo entre vueltas
-- `RADIO`: radio del círculo, en píxeles a escala 100 %
-- `PAUSA_MS`: tiempo sin actividad antes de mover el cursor
-- `ATAJO_MODS`, `ATAJO_TECLA` y `ATAJO_TEXTO`: combinación de teclas
+| Constante | Qué cambia |
+| --- | --- |
+| `PERIODO_MS` | Tiempo entre vueltas |
+| `RADIO` | Radio del círculo, en píxeles a escala 100 % |
+| `PAUSA_MS` | Tiempo sin actividad antes de mover el cursor |
+| `ATAJO_MODS`, `ATAJO_TECLA`, `ATAJO_TEXTO` | Combinación de teclas |
 
-## Desinstalar
-
-Apaga **Abrir con Windows**, sal desde el menú del icono y borra la carpeta. Los ajustes quedan en `HKCU\Software\Vuelta`.
+</details>
