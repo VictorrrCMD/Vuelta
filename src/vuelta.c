@@ -9,8 +9,10 @@
 #include <dwmapi.h>
 #include "icono.h"
 
-#define MINUTOS      3      /* tiempo entre vueltas la primera vez que se abre */
-#define MINUTOS_MAX  120
+#define CADA_S       180    /* tiempo entre vueltas la primera vez que se abre */
+#define ESPERA_S     300    /* sin actividad antes de activarse sola */
+#define MINIMO_S     5
+#define MAXIMO_S     7200
 #define PAUSA_MS     2000   /* sin tocar nada antes de mover el cursor */
 
 /* Radio en px a 96 ppp. Cada paso dura ~15 ms: las vueltas tardan unos 0,75, 1 y 1,5 s. */
@@ -29,17 +31,18 @@ static const struct { short radio, pasos; } TAMANOS[3] = {{14, 48}, {40, 64}, {9
 #define REG_RUN      L"Software\\Microsoft\\Windows\\CurrentVersion\\Run"
 #define REG_APROBADO L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run"
 
-enum { T_VUELTA = 1, T_PASO, T_RELOJ, T_SWITCH, T_MANUAL, T_CLIC, T_AVISO };
+enum { T_VUELTA = 1, T_PASO, T_RELOJ, T_SWITCH, T_MANUAL, T_CLIC, T_AVISO, T_AUSENCIA };
 enum { ID_ACTIVO = 100, ID_INICIO, ID_AHORA, ID_ABRIR, ID_SALIR, /* 104: lo usa el instalador */
-       ID_AJUSTES, ID_ATRAS, ID_MINUTOS, ID_MENOS, ID_MAS, ID_TAMANO /* y los dos siguientes */ };
-enum { WM_BANDEJA = WM_APP + 1, WM_MOSTRAR };
+       ID_AJUSTES, ID_ATRAS, ID_SOLA, ID_TAMANO = 110 /* hasta 112 */, ID_CAMPO = 120 /* hasta 123 */ };
+enum { WM_BANDEJA = WM_APP + 1, WM_MOSTRAR, WM_CAMPO };
 
 /* Medidas a 96 ppp */
 enum { ANCHO = 304, ALTO = 384, ANILLO_Y = 96, ANILLO_R = 72, ANILLO_G = 6,
        FILA_X = 12, FILA_Y = 188, FILA_H = 44, BOTON_X = 24, BOTON_Y = 288, BOTON_H = 40, NOTA_Y = 342,
        GLIFO_Y = 8, GLIFO_L = 36, ATRAS_X = 14, AJUSTES_X = 254,
-       TIEMPO_Y = 60, CAMPO_Y = 86, CAMPO_X = 76, CAMPO_W = 152, CIFRA_X = 104, CIFRA_W = 40,
-       TAMANO_Y = 146, FICHA_Y = 172, FICHA_W = 80, FICHA_H = 84, HUECO = 8,
+       CADA_Y = 54, SOLA_Y = 98, ESPERA_Y = 146, CAMPO_X = 152, CAMPO_W = 128,
+       MIN_X = 164, MIN_W = 28, SEG_X = 226, SEG_W = 22,
+       TAMANO_Y = 202, FICHA_Y = 228, FICHA_W = 80, FICHA_H = 72, HUECO = 8, BOTON2_Y = 316,
        AVISO_W = 172, AVISO_H = 48 };
 
 typedef struct { DWORD fondo, texto, suave, pista, acento, boton, borde, apagado, perilla, resalte; } Paleta;
@@ -49,15 +52,20 @@ static const Paleta OSCURO = {0x1E1F1D, 0xF0F1ED, 0xA9ADA4, 0x3A3D38, 0x5CCB9E, 
 
 static HINSTANCE inst;
 static HWND ventana, chkActivo, chkInicio, btnAhora, btnAjustes, foco, aviso;
-static HWND btnAtras, etqTiempo, edMinutos, btnMenos, btnMas, radTamano[3];
+static HWND btnAtras, chkSola, radTamano[3];
+static HWND etqTiempo[4], edTiempo[4]; /* minutos y segundos de cada tiempo: primero cada cuánto, luego la espera */
 static HFONT fNumero, fTitulo, fTexto, fNota, fGlifo;
 static HICON icono;
 static Paleta pal;
 static UINT ppp = 96, msgBarra;
 static BOOL activo = TRUE, esperando, barraClara, oscuro, atajo, atajo2, enAjustes, escribiendo;
 static ULONGLONG limite, dobleClic;
-static float perilla[2];
-static int minutos = MINUTOS, tamano;
+static float perilla[3];
+static int tiempo[2] = {CADA_S, ESPERA_S}, tamano;
+
+/* sola: se activa cuando no hay nadie. ausente: ya se activó así, y al volver la persona se pausa. */
+static BOOL sola, ausente, marcada;
+static DWORD marca; /* última actividad conocida mientras no hay nadie */
 
 static int paso = -1, pasos = 48;
 static POINT origen, ultimo;
@@ -66,7 +74,8 @@ static float centroX, centroY, radioPx, angulo0;
 static int E(int v) { return MulDiv(v, ppp, 96); }
 static float Ef(float v) { return v * ppp / 96.0f; }
 static COLORREF cr(DWORD c) { return RGB(c >> 16 & 255, c >> 8 & 255, c & 255); }
-static DWORD periodo(void) { return minutos * 60000u; }
+static DWORD periodo(void) { return tiempo[0] * 1000u; }
+static void ponerActivo(BOOL si);
 
 /* ---------- Registro ---------- */
 
@@ -204,14 +213,18 @@ static void refrescarAnillo(void)
 
 static void pintarAjustes(Lienzo *l)
 {
-    int ancho = ANCHO - 2 * BOTON_X;
-    float b = GetFocus() == edMinutos ? Ef(2) : Ef(1);
-    caja(l, Ef(CAMPO_X), Ef(CAMPO_Y), Ef(CAMPO_W), Ef(BOTON_H), Ef(8), b > Ef(1) ? pal.acento : pal.borde);
-    caja(l, Ef(CAMPO_X) + b, Ef(CAMPO_Y) + b, Ef(CAMPO_W) - 2 * b, Ef(BOTON_H) - 2 * b, Ef(8) - b, pal.boton);
-    texto(l, fTexto, pal.suave, L"min", E(CIFRA_X + CIFRA_W + 5), E(CAMPO_Y), E(40), E(BOTON_H), DT_LEFT);
+    for (int i = 0; i < 2; i++) {
+        BOOL util = !i || sola, conFoco = GetFocus() == edTiempo[2 * i] || GetFocus() == edTiempo[2 * i + 1];
+        int y = i ? ESPERA_Y : CADA_Y;
+        float b = conFoco ? Ef(2) : Ef(1);
+        DWORD c = util ? pal.suave : pal.apagado;
+        caja(l, Ef(CAMPO_X), Ef((float)y), Ef(CAMPO_W), Ef(BOTON_H), Ef(8), conFoco ? pal.acento : pal.borde);
+        caja(l, Ef(CAMPO_X) + b, Ef((float)y) + b, Ef(CAMPO_W) - 2 * b, Ef(BOTON_H) - 2 * b, Ef(8) - b, util ? pal.boton : pal.fondo);
+        texto(l, fTexto, c, L"min", E(MIN_X + MIN_W + 4), E(y), E(32), E(BOTON_H), DT_LEFT);
+        texto(l, fTexto, c, L"s", E(SEG_X + SEG_W + 4), E(y), E(16), E(BOTON_H), DT_LEFT);
+    }
     texto(l, fTitulo, pal.texto, L"Ajustes", E(ATRAS_X + GLIFO_L + 4), E(GLIFO_Y), E(160), E(GLIFO_L), DT_LEFT);
-    texto(l, fTexto, pal.texto, L"Tamaño de la vuelta", E(BOTON_X), E(TAMANO_Y), E(ancho), E(20), DT_LEFT);
-    texto(l, fNota, pal.suave, L"Los cambios se guardan al momento.", E(BOTON_X), E(NOTA_Y), E(ancho), E(20), DT_LEFT);
+    texto(l, fTexto, pal.texto, L"Tamaño de la vuelta", E(BOTON_X), E(TAMANO_Y), E(ANCHO - 2 * BOTON_X), E(20), DT_LEFT);
 }
 
 static void pintarVentana(HDC dc, const RECT *r)
@@ -231,7 +244,7 @@ static void pintarVentana(HDC dc, const RECT *r)
     BOOL girando = paso >= 0;
 
     if (girando) { avance = paso / (float)pasos; resta = 0; pie = L"dando la vuelta"; }
-    else if (!activo) pie = L"en pausa";
+    else if (!activo) pie = sola ? L"cuando te ausentes" : L"en pausa";
     else if (esperando) { resta = 0; avance = 1; pie = L"esperando pausa"; }
 
     float cx = Ef(ANCHO / 2), cy = Ef(ANILLO_Y), radio = Ef(ANILLO_R - ANILLO_G / 2.0f), g = Ef(ANILLO_G);
@@ -266,11 +279,11 @@ static void pintarControl(const NMCUSTOMDRAW *n)
     GetWindowTextW(h, s, 48);
 
     int ficha = GetDlgCtrlID(h) - ID_TAMANO;
-    BOOL esFicha = ficha >= 0 && ficha < 3, elegida = esFicha && ficha == tamano, util = IsWindowEnabled(h);
-    BOOL marco = esFicha || h == btnAhora || h == btnMenos || h == btnMas;
-    LPCWSTR glifo = h == btnAjustes ? L"\xE713" : h == btnAtras ? L"\xE72B" : h == btnMenos ? L"\xE738" : h == btnMas ? L"\xE710" : NULL;
+    BOOL esFicha = ficha >= 0 && ficha < 3, elegida = esFicha && ficha == tamano;
+    BOOL marco = esFicha || h == btnAhora;
+    LPCWSTR glifo = h == btnAjustes ? L"\xE713" : h == btnAtras ? L"\xE72B" : NULL;
 
-    DWORD relleno = util && (sobre || pulsado) ? pal.resalte : marco && util ? pal.boton : pal.fondo;
+    DWORD relleno = sobre || pulsado ? pal.resalte : marco ? pal.boton : pal.fondo;
     if (conFoco || elegida) {
         /* La ficha elegida ya va en acento, así que su foco se marca con el color del texto. */
         caja(&l, 0, 0, w, alto, rad, conFoco && elegida ? pal.texto : pal.acento);
@@ -282,16 +295,16 @@ static void pintarControl(const NMCUSTOMDRAW *n)
     }
 
     if (glifo) {
-        texto(&l, fGlifo, util ? pal.texto : pal.apagado, glifo, 0, 0, r.right, r.bottom, DT_CENTER);
+        texto(&l, fGlifo, pal.texto, glifo, 0, 0, r.right, r.bottom, DT_CENTER);
     } else if (esFicha) {
-        static const float radios[3] = {5, 11, 19};
-        arco(&l, w / 2, Ef(33), Ef(radios[ficha]), Ef(2.5f), 1, elegida ? pal.acento : pal.apagado);
-        texto(&l, fNota, pal.texto, s, 0, E(58), r.right, E(20), DT_CENTER);
+        static const float radios[3] = {5, 10, 16};
+        arco(&l, w / 2, Ef(28), Ef(radios[ficha]), Ef(2.5f), 1, elegida ? pal.acento : pal.apagado);
+        texto(&l, fNota, pal.texto, s, 0, E(48), r.right, E(20), DT_CENTER);
     } else if (h == btnAhora) {
         texto(&l, fTexto, pal.texto, s, E(12), 0, r.right - E(24), r.bottom, DT_LEFT);
         texto(&l, fNota, pal.suave, atajo2 ? ATAJO2_TEXTO : L"Atajo ocupado", E(12), 0, r.right - E(24), r.bottom, DT_RIGHT);
     } else {
-        float t = perilla[h == chkInicio], sw = Ef(40), sh = Ef(22), x = w - sw - Ef(12), y = (alto - sh) / 2, m = Ef(4);
+        float t = perilla[h == chkInicio ? 1 : h == chkSola ? 2 : 0], sw = Ef(40), sh = Ef(22), x = w - sw - Ef(12), y = (alto - sh) / 2, m = Ef(4);
         DWORD c = pal.apagado;
         mezclar(&c, pal.acento, t);
         caja(&l, x, y, sw, sh, sh / 2, c);
@@ -321,6 +334,12 @@ static HICON crearIcono(int lado, DWORD anillo, DWORD punto, BOOL conPunto)
     return h;
 }
 
+static void duracion(WCHAR *s, int seg)
+{
+    if (seg < 60) wsprintfW(s, L"%d s", seg);
+    else wsprintfW(s, seg % 60 ? L"%d min %d s" : L"%d min", seg / 60, seg % 60);
+}
+
 static void bandeja(DWORD orden)
 {
     NOTIFYICONDATAW n = {sizeof n};
@@ -333,7 +352,11 @@ static void bandeja(DWORD orden)
         n.uFlags = NIF_ICON | NIF_TIP | NIF_SHOWTIP | NIF_MESSAGE;
         n.uCallbackMessage = WM_BANDEJA;
         n.hIcon = icono;
-        wsprintfW(n.szTip, activo ? L"Vuelta: activo, cada %d min\nDoble clic para pausar" : L"Vuelta: en pausa\nDoble clic para activar", minutos);
+        WCHAR d[24];
+        duracion(d, tiempo[activo ? 0 : 1]);
+        wsprintfW(n.szTip, activo ? L"Vuelta: activa, cada %s\nDoble clic para pausar"
+                         : sola   ? L"Vuelta: se activa tras %s sin actividad\nDoble clic para activar"
+                                  : L"Vuelta: en pausa\nDoble clic para activar", d);
         Shell_NotifyIconW(orden, &n);
         if (orden == NIM_ADD) {
             n.uVersion = NOTIFYICON_VERSION_4;
@@ -447,29 +470,76 @@ static void colocar(void)
     fNota = fuente(12, FW_NORMAL, L"Segoe UI Variable Text");
     fGlifo = fuenteGlifos();
 
-    SetWindowFont(etqTiempo, fTexto, FALSE);
-    SetWindowFont(edMinutos, fTexto, FALSE);
-    SendMessageW(edMinutos, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, 0);
+    for (int i = 0; i < 4; i++) {
+        SetWindowFont(etqTiempo[i], fTexto, FALSE);
+        SetWindowFont(edTiempo[i], fTexto, FALSE);
+        SendMessageW(edTiempo[i], EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, 0);
+    }
     for (int i = 0; i < 5; i++) if (viejas[i]) DeleteObject(viejas[i]);
 
     MoveWindow(btnAjustes, E(AJUSTES_X), E(GLIFO_Y), E(GLIFO_L), E(GLIFO_L), TRUE);
     MoveWindow(btnAtras, E(ATRAS_X), E(GLIFO_Y), E(GLIFO_L), E(GLIFO_L), TRUE);
-    MoveWindow(etqTiempo, E(BOTON_X), E(TIEMPO_Y), E(ANCHO - 2 * BOTON_X), E(20), TRUE);
-    MoveWindow(btnMenos, E(BOTON_X), E(CAMPO_Y), E(CAMPO_X - HUECO - BOTON_X), E(BOTON_H), TRUE);
-    /* La cifra es un control aparte: se centra como DrawText para que quede a la altura de "min". */
+    /* Las cifras son controles aparte: se centran como DrawText para que queden a la altura de "min". */
     TEXTMETRICW tm;
     HDC dc = CreateCompatibleDC(NULL);
     HGDIOBJ previo = SelectObject(dc, fTexto);
     GetTextMetricsW(dc, &tm);
     SelectObject(dc, previo);
     DeleteDC(dc);
-    MoveWindow(edMinutos, E(CIFRA_X), E(CAMPO_Y) + (E(BOTON_H) - tm.tmHeight) / 2, E(CIFRA_W), tm.tmHeight, TRUE);
-    MoveWindow(btnMas, E(CAMPO_X + CAMPO_W + HUECO), E(CAMPO_Y), E(CAMPO_X - HUECO - BOTON_X), E(BOTON_H), TRUE);
+    for (int i = 0; i < 4; i++) {
+        int y = E(i < 2 ? CADA_Y : ESPERA_Y);
+        MoveWindow(edTiempo[i], E(i & 1 ? SEG_X : MIN_X), y + (E(BOTON_H) - tm.tmHeight) / 2, E(i & 1 ? SEG_W : MIN_W), tm.tmHeight, TRUE);
+        /* Las etiquetas de los segundos no se ven: solo dan nombre al campo en el lector de pantalla. */
+        MoveWindow(etqTiempo[i], E(BOTON_X), y, i & 1 ? 0 : E(CAMPO_X - BOTON_X - 4), i & 1 ? 0 : E(BOTON_H), TRUE);
+    }
+    MoveWindow(chkSola, E(FILA_X), E(SOLA_Y), E(ANCHO - 2 * FILA_X), E(FILA_H), TRUE);
     for (int i = 0; i < 3; i++)
         MoveWindow(radTamano[i], E(BOTON_X + i * (FICHA_W + HUECO)), E(FICHA_Y), E(FICHA_W), E(FICHA_H), TRUE);
     MoveWindow(chkActivo, E(FILA_X), E(FILA_Y), E(ANCHO - 2 * FILA_X), E(FILA_H), TRUE);
     MoveWindow(chkInicio, E(FILA_X), E(FILA_Y + FILA_H), E(ANCHO - 2 * FILA_X), E(FILA_H), TRUE);
-    MoveWindow(btnAhora, E(BOTON_X), E(BOTON_Y), E(ANCHO - 2 * BOTON_X), E(BOTON_H), TRUE);
+    MoveWindow(btnAhora, E(BOTON_X), E(enAjustes ? BOTON2_Y : BOTON_Y), E(ANCHO - 2 * BOTON_X), E(BOTON_H), TRUE);
+}
+
+/* ---------- Ausencia ---------- */
+
+static DWORD ultimaActividad(void)
+{
+    LASTINPUTINFO li = {sizeof li};
+    GetLastInputInfo(&li);
+    return li.dwTime;
+}
+
+/* En pausa, el temporizador salta justo cuando podría cumplirse la espera, no antes.
+   Mientras no hay nadie, mira una vez por segundo si alguien volvió. */
+static void vigilar(void)
+{
+    DWORD ms = 1000;
+    if (!ausente) {
+        if (activo || !sola) {
+            KillTimer(ventana, T_AUSENCIA);
+            return;
+        }
+        DWORD quieto = GetTickCount() - ultimaActividad(), espera = tiempo[1] * 1000u;
+        ms = quieto < espera ? espera - quieto + 20 : 20;
+    }
+    SetCoalescableTimer(ventana, T_AUSENCIA, ms, NULL, ms < 1000 ? 0 : 200);
+}
+
+static void mirarAusencia(void)
+{
+    DWORD u = ultimaActividad();
+    if (!ausente) {
+        if (!activo && sola && GetTickCount() - u >= tiempo[1] * 1000u) {
+            ponerActivo(TRUE);
+            ausente = marcada = TRUE;
+            marca = u;
+        }
+    } else if (paso < 0) {
+        /* Las vueltas propias también cuentan como actividad: tras cada una se toma una marca nueva. */
+        if (!marcada) { marca = u; marcada = TRUE; }
+        else if (u != marca) ponerActivo(FALSE);
+    }
+    vigilar();
 }
 
 /* ---------- La vuelta ---------- */
@@ -523,6 +593,10 @@ static void terminarVuelta(void)
     KillTimer(ventana, T_PASO);
     paso = -1;
     programar();
+    if (ausente) {
+        marcada = FALSE;
+        SetTimer(ventana, T_AUSENCIA, 100, NULL);
+    }
 }
 
 static void empezarVuelta(void)
@@ -565,9 +639,15 @@ static void darPaso(void)
 {
     POINT p;
     if (paso < 0) return;
-    /* Si la persona toma el mouse a mitad de la vuelta, se le cede el control. */
-    if (!GetCursorPos(&p) || abs(p.x - ultimo.x) > 2 || abs(p.y - ultimo.y) > 2 || botonPulsado()) {
+    if (!GetCursorPos(&p)) {
         terminarVuelta();
+        return;
+    }
+    /* Si la persona toma el mouse a mitad de la vuelta, se le cede el control. */
+    if (abs(p.x - ultimo.x) > 2 || abs(p.y - ultimo.y) > 2 || botonPulsado()) {
+        BOOL volvio = ausente;
+        terminarVuelta();
+        if (volvio) ponerActivo(FALSE);
         return;
     }
     if (++paso >= pasos) {
@@ -586,9 +666,7 @@ static void darPaso(void)
 
 static void tocaVuelta(void)
 {
-    LASTINPUTINFO li = {sizeof li};
-    GetLastInputInfo(&li);
-    if (botonPulsado() || GetTickCount() - li.dwTime < PAUSA_MS) {
+    if (botonPulsado() || GetTickCount() - ultimaActividad() < PAUSA_MS) {
         esperando = TRUE;
         SetTimer(ventana, T_VUELTA, 1000, NULL);
         armarReloj();
@@ -607,17 +685,18 @@ static void moverPerillas(BOOL animar)
         SetTimer(ventana, T_SWITCH, USER_TIMER_MINIMUM, NULL);
         return;
     }
-    perilla[0] = Button_GetCheck(chkActivo) ? 1.0f : 0.0f;
-    perilla[1] = Button_GetCheck(chkInicio) ? 1.0f : 0.0f;
-    InvalidateRect(chkActivo, NULL, FALSE);
-    InvalidateRect(chkInicio, NULL, FALSE);
+    HWND h[3] = {chkActivo, chkInicio, chkSola};
+    for (int i = 0; i < 3; i++) {
+        perilla[i] = Button_GetCheck(h[i]) ? 1.0f : 0.0f;
+        InvalidateRect(h[i], NULL, FALSE);
+    }
 }
 
 static void pasoPerillas(void)
 {
-    HWND h[2] = {chkActivo, chkInicio};
+    HWND h[3] = {chkActivo, chkInicio, chkSola};
     BOOL sigue = FALSE;
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < 3; i++) {
         float meta = Button_GetCheck(h[i]) ? 1.0f : 0.0f, d = meta - perilla[i];
         if (d == 0) continue;
         perilla[i] = fabsf(d) < 0.03f ? meta : perilla[i] + d * 0.35f;
@@ -630,41 +709,75 @@ static void pasoPerillas(void)
 static void ponerActivo(BOOL si)
 {
     activo = si;
+    ausente = FALSE;
     Button_SetCheck(chkActivo, si);
     moverPerillas(TRUE);
     if (paso < 0) programar();
+    vigilar();
     bandeja(NIM_MODIFY);
 }
 
 /* ---------- Ajustes ---------- */
 
-static void escribirMinutos(void)
+static void escribirTiempo(int i)
 {
     escribiendo = TRUE;
-    SetDlgItemInt(ventana, ID_MINUTOS, minutos, FALSE);
+    SetDlgItemInt(ventana, ID_CAMPO + 2 * i, tiempo[i] / 60, FALSE);
+    SetDlgItemInt(ventana, ID_CAMPO + 2 * i + 1, tiempo[i] % 60, FALSE);
     escribiendo = FALSE;
 }
 
-static void ponerMinutos(int v)
+static int leerTiempo(int i)
 {
-    v = max(1, min(v, MINUTOS_MAX));
-    if (v != minutos) {
-        minutos = v;
-        guardar(L"Minutos", v);
-        if (paso < 0) programar();
-        bandeja(NIM_MODIFY);
-    }
-    if ((v == 1 && GetFocus() == btnMenos) || (v == MINUTOS_MAX && GetFocus() == btnMas)) SetFocus(edMinutos);
-    EnableWindow(btnMenos, v > 1);
-    EnableWindow(btnMas, v < MINUTOS_MAX);
+    return GetDlgItemInt(ventana, ID_CAMPO + 2 * i, NULL, FALSE) * 60 + GetDlgItemInt(ventana, ID_CAMPO + 2 * i + 1, NULL, FALSE);
 }
 
-/* Al salir del campo, lo que no vale se corrige: vacío o cero vuelve al valor anterior. */
-static void cerrarMinutos(void)
+static void ponerTiempo(int i, int v)
 {
-    UINT v = GetDlgItemInt(ventana, ID_MINUTOS, NULL, FALSE);
-    if (v) ponerMinutos((int)v);
-    escribirMinutos();
+    v = max(MINIMO_S, min(v, MAXIMO_S));
+    if (v == tiempo[i]) return;
+    tiempo[i] = v;
+    guardar(i ? L"Espera" : L"Segundos", v);
+    if (!i && paso < 0) programar();
+    vigilar();
+    bandeja(NIM_MODIFY);
+}
+
+/* Al salir del campo, lo que no vale se corrige: vacío o cero vuelve al valor anterior,
+   y 90 segundos pasan a ser 1 minuto y 30. */
+static void cerrarTiempo(int i)
+{
+    int v = leerTiempo(i);
+    if (v) ponerTiempo(i, v);
+    escribirTiempo(i);
+}
+
+static void ponerSola(BOOL si)
+{
+    sola = si;
+    guardar(L"Sola", si);
+    EnableWindow(edTiempo[2], si);
+    EnableWindow(edTiempo[3], si);
+    /* Al encenderla queda esperando, igual que cuando arranca con Windows. */
+    if (si) ponerActivo(FALSE);
+    else { vigilar(); bandeja(NIM_MODIFY); }
+    moverPerillas(TRUE);
+    InvalidateRect(ventana, NULL, FALSE);
+    InvalidateRect(etqTiempo[2], NULL, FALSE);
+}
+
+/* Las flechas arriba y abajo cambian la cifra del campo donde está el cursor de texto. */
+static BOOL flechaEnCampo(const MSG *m)
+{
+    if (m->message != WM_KEYDOWN || (m->wParam != VK_UP && m->wParam != VK_DOWN)) return FALSE;
+    for (int k = 0; k < 4; k++) {
+        if (m->hwnd != edTiempo[k]) continue;
+        ponerTiempo(k / 2, tiempo[k / 2] + (m->wParam == VK_UP ? 1 : -1) * (k & 1 ? 1 : 60));
+        escribirTiempo(k / 2);
+        Edit_SetSel(edTiempo[k], 0, -1);
+        return TRUE;
+    }
+    return FALSE;
 }
 
 static void ponerTamano(int v)
@@ -681,15 +794,17 @@ static void ponerTamano(int v)
 
 static void ponerVista(BOOL ajustes)
 {
-    HWND a[] = {btnAtras, etqTiempo, edMinutos, btnMenos, btnMas, radTamano[0], radTamano[1], radTamano[2]};
+    HWND a[] = {btnAtras, chkSola, radTamano[0], radTamano[1], radTamano[2], etqTiempo[0], etqTiempo[1], etqTiempo[2], etqTiempo[3],
+                edTiempo[0], edTiempo[1], edTiempo[2], edTiempo[3]};
     HWND p[] = {btnAjustes, chkActivo, chkInicio};
     if (enAjustes == ajustes) return;
     enAjustes = ajustes;
     foco = ajustes ? btnAtras : btnAjustes;
     ShowWindow(foco, SW_SHOWNA);
     if (GetActiveWindow() == ventana) SetFocus(foco);
-    for (int i = 0; i < 8; i++) ShowWindow(a[i], ajustes ? SW_SHOWNA : SW_HIDE);
-    for (int i = 0; i < 3; i++) ShowWindow(p[i], ajustes ? SW_HIDE : SW_SHOWNA);
+    for (int i = 0; i < ARRAYSIZE(a); i++) ShowWindow(a[i], ajustes ? SW_SHOWNA : SW_HIDE);
+    for (int i = 0; i < ARRAYSIZE(p); i++) ShowWindow(p[i], ajustes ? SW_HIDE : SW_SHOWNA);
+    SetWindowPos(btnAhora, NULL, E(BOTON_X), E(ajustes ? BOTON2_Y : BOTON_Y), 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     InvalidateRect(ventana, NULL, FALSE);
     armarReloj();
 }
@@ -765,11 +880,14 @@ static HWND boton(LPCWSTR s, DWORD estilo, int id)
    porque de ahí toma su nombre el lector de pantalla. */
 static void crearControles(void)
 {
+    static const LPCWSTR nombres[4] = {L"Una vuelta cada", L"Segundos entre vueltas", L"Sin actividad por", L"Segundos sin actividad"};
     btnAtras = boton(L"Volver", BS_PUSHBUTTON | WS_GROUP, ID_ATRAS);
-    etqTiempo = control(L"STATIC", L"Tiempo entre vueltas", SS_LEFT | SS_CENTERIMAGE, 0);
-    edMinutos = control(L"EDIT", L"", WS_TABSTOP | ES_NUMBER | ES_RIGHT | ES_AUTOHSCROLL, ID_MINUTOS);
-    btnMenos = boton(L"Un minuto menos", BS_PUSHBUTTON, ID_MENOS);
-    btnMas = boton(L"Un minuto más", BS_PUSHBUTTON, ID_MAS);
+    for (int i = 0; i < 4; i++) {
+        if (i == 2) chkSola = boton(L"Activarse sola", BS_AUTOCHECKBOX, ID_SOLA);
+        etqTiempo[i] = control(L"STATIC", nombres[i], SS_LEFT | SS_CENTERIMAGE, 0);
+        edTiempo[i] = control(L"EDIT", L"", WS_TABSTOP | ES_NUMBER | ES_RIGHT | ES_AUTOHSCROLL, ID_CAMPO + i);
+        Edit_LimitText(edTiempo[i], i & 1 ? 2 : 3);
+    }
     radTamano[0] = boton(L"Pequeña", BS_AUTORADIOBUTTON | WS_GROUP, ID_TAMANO);
     radTamano[1] = boton(L"Mediana", BS_AUTORADIOBUTTON, ID_TAMANO + 1);
     radTamano[2] = boton(L"Grande", BS_AUTORADIOBUTTON, ID_TAMANO + 2);
@@ -778,11 +896,13 @@ static void crearControles(void)
     btnAhora = boton(L"Dar una vuelta ahora", BS_PUSHBUTTON | WS_VISIBLE, ID_AHORA);
     btnAjustes = boton(L"Ajustes", BS_PUSHBUTTON | WS_VISIBLE, ID_AJUSTES);
 
-    Edit_LimitText(edMinutos, 3);
     Button_SetCheck(chkActivo, activo);
     Button_SetCheck(chkInicio, inicioActivado());
-    escribirMinutos();
-    ponerMinutos(minutos);
+    Button_SetCheck(chkSola, sola);
+    EnableWindow(edTiempo[2], sola);
+    EnableWindow(edTiempo[3], sola);
+    escribirTiempo(0);
+    escribirTiempo(1);
     ponerTamano(tamano);
     foco = chkActivo;
 }
@@ -802,6 +922,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
         cargarTema();
         bandeja(NIM_ADD);
         programar();
+        vigilar();
         return 0;
 
     case WM_TIMER:
@@ -813,11 +934,13 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
         case T_MANUAL: KillTimer(h, T_MANUAL); empezarVuelta(); break;
         case T_CLIC:   KillTimer(h, T_CLIC); alternarVentana(); break;
         case T_AVISO:  quitarAviso(); break;
+        case T_AUSENCIA: mirarAusencia(); break;
         }
         return 0;
 
     case WM_HOTKEY:
         if (w == 2) {
+            if (ausente) ponerActivo(FALSE); /* quien pulsa el atajo ya volvió */
             empezarVuelta();
             return 0;
         }
@@ -837,26 +960,32 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
         case ID_SALIR:  DestroyWindow(h); break;
         case ID_AJUSTES: ponerVista(TRUE); break;
         case ID_ATRAS:  ponerVista(FALSE); break;
-        case ID_MENOS:
-        case ID_MAS:
-            ponerMinutos(minutos + (LOWORD(w) == ID_MAS ? 1 : -1));
-            escribirMinutos();
-            break;
-        case ID_MINUTOS:
+        case ID_SOLA:   ponerSola(Button_GetCheck(chkSola)); break;
+        case ID_CAMPO:
+        case ID_CAMPO + 1:
+        case ID_CAMPO + 2:
+        case ID_CAMPO + 3: {
+            int i = (LOWORD(w) - ID_CAMPO) / 2;
             if (HIWORD(w) == EN_CHANGE && !escribiendo) {
-                UINT v = GetDlgItemInt(h, ID_MINUTOS, NULL, FALSE);
-                if (v >= 1 && v <= MINUTOS_MAX) ponerMinutos((int)v);
+                int v = leerTiempo(i);
+                if (v >= MINIMO_S && v <= MAXIMO_S) ponerTiempo(i, v);
             } else if (HIWORD(w) == EN_SETFOCUS || HIWORD(w) == EN_KILLFOCUS) {
-                if (HIWORD(w) == EN_KILLFOCUS) cerrarMinutos();
+                if (HIWORD(w) == EN_KILLFOCUS) PostMessageW(h, WM_CAMPO, i, 0);
                 InvalidateRect(h, NULL, FALSE);
             }
             break;
+        }
         case ID_TAMANO:
         case ID_TAMANO + 1:
         case ID_TAMANO + 2: ponerTamano(LOWORD(w) - ID_TAMANO); break;
         case IDOK:
-            if (GetFocus() == edMinutos) { cerrarMinutos(); Edit_SetSel(edMinutos, 0, -1); }
-            else if (GetParent(GetFocus()) == h) SendMessageW(GetFocus(), BM_CLICK, 0, 0);
+            for (int k = 0; k < 4; k++)
+                if (GetFocus() == edTiempo[k]) {
+                    cerrarTiempo(k / 2);
+                    Edit_SetSel(edTiempo[k], 0, -1);
+                    return 0;
+                }
+            if (GetParent(GetFocus()) == h) SendMessageW(GetFocus(), BM_CLICK, 0, 0);
             break;
         case IDCANCEL:  if (enAjustes) ponerVista(FALSE); else ocultar(); break;
         }
@@ -865,18 +994,25 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
     case WM_CTLCOLOREDIT:
     case WM_CTLCOLORSTATIC: {
         COLORREF f = cr(m == WM_CTLCOLOREDIT ? pal.boton : pal.fondo);
-        SetTextColor((HDC)w, cr(pal.texto));
+        SetTextColor((HDC)w, cr((HWND)l == etqTiempo[2] && !sola ? pal.apagado : pal.texto));
         SetBkColor((HDC)w, f);
         SetDCBrushColor((HDC)w, f);
         return (LRESULT)GetStockObject(DC_BRUSH);
     }
     case WM_LBUTTONDOWN: {
-        /* El campo se ve más grande que el control de edición: todo su recuadro es clicable. */
+        /* El campo se ve más grande que los controles de edición: todo su recuadro es clicable. */
         POINT p = {(short)LOWORD(l), (short)HIWORD(l)};
-        RECT z = {E(CAMPO_X), E(CAMPO_Y), E(CAMPO_X + CAMPO_W), E(CAMPO_Y + BOTON_H)};
-        if (enAjustes && PtInRect(&z, p)) { SetFocus(edMinutos); Edit_SetSel(edMinutos, 0, -1); }
+        for (int i = 0; enAjustes && i < (sola ? 2 : 1); i++) {
+            int y = i ? ESPERA_Y : CADA_Y, k = 2 * i + (p.x >= E(SEG_X - 4));
+            RECT z = {E(CAMPO_X), E(y), E(CAMPO_X + CAMPO_W), E(y + BOTON_H)};
+            if (PtInRect(&z, p)) { SetFocus(edTiempo[k]); Edit_SetSel(edTiempo[k], 0, -1); }
+        }
         return 0;
     }
+    /* Llega después de cambiar el foco: pasar de los minutos a sus segundos no cierra el campo. */
+    case WM_CAMPO:
+        if (GetFocus() != edTiempo[2 * w] && GetFocus() != edTiempo[2 * w + 1]) cerrarTiempo((int)w);
+        return 0;
 
     case WM_NOTIFY:
         if (((NMHDR *)l)->code == NM_CUSTOMDRAW) {
@@ -933,7 +1069,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
         return 0;
 
     case WM_POWERBROADCAST:
-        if (w == PBT_APMRESUMEAUTOMATIC && paso < 0) programar();
+        if (w == PBT_APMRESUMEAUTOMATIC && paso < 0) { programar(); vigilar(); }
         return TRUE;
 
     case WM_DESTROY:
@@ -961,13 +1097,19 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE previa, LPWSTR args, int modo)
         return 0;
     }
 
-    DWORD m = leerDword(HKEY_CURRENT_USER, REG_APP, L"Minutos", 0), t = leerDword(HKEY_CURRENT_USER, REG_APP, L"Tamano", 0);
-    /* La 1.0 no guardaba los minutos, sino si estaba activa. Ahora siempre se abre activa. */
-    BOOL primera = !m && leerDword(HKEY_CURRENT_USER, REG_APP, L"Activo", 2) == 2;
+    /* Las versiones 1.0 y 1.1 guardaban "Activo" y "Minutos". */
+    DWORD m = leerDword(HKEY_CURRENT_USER, REG_APP, L"Minutos", 0);
+    DWORD s = leerDword(HKEY_CURRENT_USER, REG_APP, L"Segundos", m <= MAXIMO_S / 60 ? m * 60 : 0);
+    DWORD e = leerDword(HKEY_CURRENT_USER, REG_APP, L"Espera", ESPERA_S), t = leerDword(HKEY_CURRENT_USER, REG_APP, L"Tamano", 0);
+    BOOL primera = !s && leerDword(HKEY_CURRENT_USER, REG_APP, L"Activo", 2) == 2;
     RegDeleteKeyValueW(HKEY_CURRENT_USER, REG_APP, L"Activo");
-    if (m >= 1 && m <= MINUTOS_MAX) minutos = (int)m;
-    else guardar(L"Minutos", minutos);
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, REG_APP, L"Minutos");
+    if (s >= MINIMO_S && s <= MAXIMO_S) tiempo[0] = (int)s;
+    if (e >= MINIMO_S && e <= MAXIMO_S) tiempo[1] = (int)e;
     if (t < 3) tamano = (int)t;
+    guardar(L"Segundos", tiempo[0]);
+    sola = leerDword(HKEY_CURRENT_USER, REG_APP, L"Sola", 0) != 0;
+    activo = !sola;
     /* Primer arranque: queda activado. Después solo se actualiza la ruta, por si se movió la carpeta. */
     if (primera || inicioActivado()) ponerInicio(TRUE);
 
@@ -1000,7 +1142,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE previa, LPWSTR args, int modo)
 
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {
-        if (IsDialogMessageW(ventana, &msg)) continue;
+        if (flechaEnCampo(&msg) || IsDialogMessageW(ventana, &msg)) continue;
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }

@@ -1,6 +1,6 @@
 ; Se compila con Inno Setup, después de compilar.cmd:  ISCC.exe instalador\vuelta.iss
 
-#define Version "1.1.0"
+#define Version "1.2.0"
 #define Pagina "https://github.com/VictorrrCMD/Vuelta"
 
 [Setup]

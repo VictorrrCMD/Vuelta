@@ -35,7 +35,9 @@ Vuelta queda en la bandeja, junto al reloj, y arranca con Windows. Si no ves el 
 
 Los dos atajos funcionan desde cualquier programa. Si otro ya los tiene tomados, la ventana lo indica.
 
-Vuelta se activa cada vez que se abre, y da la primera vuelta cuando pasa el tiempo configurado. Si la pausas, la pausa dura hasta que la actives o la vuelvas a abrir.
+Vuelta se abre activa y da la primera vuelta cuando pasa el tiempo configurado. Si la pausas, la pausa dura hasta que la actives o la vuelvas a abrir.
+
+Para que solo trabaje cuando no estás, enciende **Activarse sola** en los ajustes. Entonces se abre en pausa, se activa cuando pasa el tiempo que elijas sin que toques el mouse ni el teclado, y se pausa otra vez cuando regresas. Si la activas tú, sigue activa hasta que la pauses. Elige una espera más corta que la que tiene tu equipo para suspenderse: suspendido, Vuelta no puede activarse.
 
 La vuelta automática no se cruza con lo que estés haciendo. Si usas el mouse o el teclado cuando toca, espera a que pares 2 segundos. Si mueves el mouse a la mitad, te devuelve el control.
 
@@ -44,11 +46,13 @@ La vuelta automática no se cruza con lo que estés haciendo. Si usas el mouse o
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/ajustes-oscuro.png">
-    <img src="docs/ajustes-claro.png" width="368" alt="Ventana de ajustes: tiempo entre vueltas, en minutos, y tres tamaños de vuelta: pequeña, mediana y grande.">
+    <img src="docs/ajustes-claro.png" width="368" alt="Ventana de ajustes: cada cuánto se da una vuelta, el interruptor Activarse sola con su tiempo sin actividad, y tres tamaños de vuelta: pequeña, mediana y grande.">
   </picture>
 </p>
 
-Se abren con el engranaje de la ventana. El tiempo va de 1 a 120 minutos y viene en 3. La vuelta pequeña, que es la que viene elegida, mide 28 píxeles de ancho; la mediana, 80, y la grande, 180. En pantallas con la escala aumentada crecen en la misma proporción.
+Se abren con el engranaje de la ventana. Los dos tiempos se escriben en minutos y segundos, de 5 segundos a 120 minutos. La vuelta viene cada 3 minutos. **Activarse sola** viene apagada, con 5 minutos de espera.
+
+La vuelta pequeña, que es la que viene elegida, mide 28 píxeles de ancho; la mediana, 80, y la grande, 180. En pantallas con la escala aumentada crecen en la misma proporción.
 
 ## Cuánto ocupa
 
